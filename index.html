@@ -963,13 +963,14 @@ function makeHall(A){
   }
  }
  let gaps=[-4.25,4.25,8.39,13.37,17.41,21.31],edge=-8.09;
- for(const z of gaps){
+ for(const [doorIndex,z] of gaps.entries()){
   let end=z-.67;panel(left,(edge+end)*.5,end-edge);edge=z+.67;
   frame(z,Math.abs(z)<5);
-  if(z!==-4.25){
+  // The two doors of each classroom share one two-sided sign.
+  if(doorIndex%2===1){
    box(-4.52,2.58,z-.86,.71,.23,.046,metal('#454d43'));
    box(-4.24,2.58,z-.86,.15,.36,.028,tube);
-   for(let s of [-1,1])label(z===4.25?'高三（3）班':z<16?'高三（2）班':'高三（1）班',-4.52,2.58,z-.86+s*.026,.69,.21,'#40534b','#fff4d8',s>0?0:PI)
+   for(let s of [-1,1])label('高三（'+(3-Math.floor(doorIndex/2))+'）班',-4.52,2.58,z-.86+s*.026,.69,.21,'#40534b','#fff4d8',s>0?0:PI)
   }
  }
  panel(left,(edge+23)*.5,23-edge);
@@ -1039,9 +1040,12 @@ function makeHall(A){
    cyl(-4.242,1.39,z+d*.074,.004,.004,.009,tube,8,0,0,PI/2)
   }
  }
- box(middle,-.09,7.455,3.28,.18,31.09,floor(1.36,13.375));box(middle,3.75,7.455,3.28,.2,31.09,plaster('#d9d4bd',1,10));
+ // The hall walls end at 23, but the first tread starts a metre beyond them.
+ const slabLength=stairStart+8.09,slabZ=stairStart-slabLength/2;
+ box(middle,-.09,slabZ,3.28,.18,slabLength,floor(1.36,13.375*slabLength/31.09));
+ box(middle,3.75,7.455,3.28,.2,31.09,plaster('#d9d4bd',1,10));
  for(let s of [-1,1]){
-  box(middle+s*1.477,.005,7.455,.141,.01,31.09,skirt);
+  box(middle+s*1.477,.005,slabZ,.141,.01,slabLength,skirt);
   cyl(middle+s*1.514,3.5,7.455,.016,.016,31.09,al,10,PI/2);
   cyl(middle+s*1.514,3.576,7.455,.011,.011,31.09,sash,10,PI/2);
   for(let z=-7.7;z<22.94;z+=1.55){
@@ -1188,7 +1192,7 @@ function makeHall(A){
  // Each cap stops at the next riser, leaving no stacked coplanar tread faces.
  const treadM=floor(.64,run/2.4);
  function flight(x0,x1,low,forward,inner){
-  const w=x1-x0,x=(x0+x1)/2,start=forward?24:28.8,dir=forward?1:-1;
+  const w=x1-x0,x=(x0+x1)/2,start=forward?stairStart:stairStart+4.8,dir=forward?1:-1;
   const profile=new T.Shape();profile.moveTo(0,-.21);
   for(let i=0;i<steps;i++){
    const z=start+dir*(i+.5)*run,y=low+(i+1)*rise;
@@ -1324,8 +1328,8 @@ function makeHall(A){
  label('楼 梯  ↓',middle,2.832,22.193,1.03,.32,'#3b5b4b','#eee6d3',PI);
  for(const x of [-.39,.39])cyl(middle+x,3.32,22.222,.009,.009,.677,tube);
 }
-const stairRise=3.72;
-function stepHeight(z){return -stairRise*clamp((z-24)/4.8)}
+const stairRise=3.72,stairStart=24;
+function stepHeight(z){return -stairRise*clamp((z-stairStart)/4.8)}
 
 // First chapter • The sunlit classroom. World coordinates are metres.
 function makeClass(A) {
