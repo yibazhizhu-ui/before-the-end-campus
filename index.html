@@ -603,6 +603,7 @@ function setupLight(){
 }
 // At load time, integrate light through a broken layer of cumulus. This cubemap
 // also lights the reflection probes, so the ceramics and wet stone share a sky.
+const cloudCover={value:0},shower={value:0},surfaceWater={value:0};
 function daySky(A){
  const n=64, data=new Uint8Array(n**3);
  let s=18849;for(let i=0;i<data.length;i++)data[i]=(s=Math.imul(s,1664525)+1013904223)>>>24;
@@ -669,9 +670,12 @@ function daySky(A){
  renderer.shadowMap.enabled=true;
  volume.dispose();field.dispose();
  dome.material=new T.ShaderMaterial({
-   side:T.BackSide,depthWrite:false,vertexShader,uniforms:{weather:{value:cloudMap.texture}},
-   fragmentShader:`varying vec3 dir;uniform samplerCube weather;
-    void main(){gl_FragColor=vec4(textureCube(weather,dir).rgb,1.);}`
+   side:T.BackSide,depthWrite:false,vertexShader,uniforms:{cloudCover,weather:{value:cloudMap.texture}},
+   fragmentShader:`varying vec3 dir;uniform samplerCube weather;uniform float cloudCover;
+    void main(){vec3 sky=textureCube(weather,dir).rgb;
+     float lum=dot(sky,vec3(.2126,.7152,.0722));
+     vec3 rainSky=mix(vec3(.64,.73,.78),vec3(.29,.37,.44),smoothstep(0.,.86,normalize(dir).y));
+     gl_FragColor=vec4(mix(sky,rainSky*(.76+.31*min(lum,1.6)),cloudCover*.84),1.);}`
  });
  dome.renderOrder=12;A.scene.add(dome)
 }
@@ -692,9 +696,9 @@ function rt(){return new T.WebGLRenderTarget(16,16,{type:hdr?T.HalfFloatType:T.U
 const beauty=rt(),low=rt(),blur=rt(),screenScene=new T.Scene(),flat=new T.OrthographicCamera(-1,1,1,-1,0,1);
 beauty.depthTexture=new T.DepthTexture(16,16,T.UnsignedIntType);
 beauty.samples=renderer.capabilities.maxSamples>=4?4:0;low.depthBuffer=blur.depthBuffer=false;
-const uniforms={axisUp:{value:new T.Vector3()},focal:{value:new T.Vector2()},eyeHeight:{value:0},depthMap:{value:beauty.depthTexture},frame:{value:beauty.texture},soft:{value:low.texture},px:{value:new T.Vector2()},time:{value:0},outdoor:{value:0},fadeWhite:{value:0}};
+const uniforms={surfaceWater,axisUp:{value:new T.Vector3()},focal:{value:new T.Vector2()},eyeHeight:{value:0},depthMap:{value:beauty.depthTexture},frame:{value:beauty.texture},soft:{value:low.texture},px:{value:new T.Vector2()},time:{value:0},outdoor:{value:0},fadeWhite:{value:0}};
 const shader=code=>new T.ShaderMaterial({depthTest:false,depthWrite:false,uniforms,vertexShader:'varying vec2 v; void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',fragmentShader:`
-varying vec2 v; uniform sampler2D frame,soft,depthMap;uniform vec2 px;uniform float time,outdoor,fadeWhite;
+varying vec2 v; uniform sampler2D frame,soft,depthMap;uniform vec2 px;uniform float time,outdoor,fadeWhite,surfaceWater;
 `+code});
 const scatter=shader(`void main(){
  vec3 c=vec3(0.);
@@ -881,7 +885,7 @@ void main(){
  c=max(vec3(.0001),c+.122*clamp(c-boxMean,-.24*c,.24*c))*contact(z);
  vec2 gi=lighting(z);
  c*=mix(1.,gi.r,.87);
- float wet=1.-sampleHere.a;
+ float wet=(1.-sampleHere.a)*mix(.18,1.,surfaceWater);
  if(outdoor>.8&&wet>.006&&z<42.) c=pavement(c,wet,z);
  vec3 bloom=texture2D(soft,v).rgb;
  c+=bloom*mix(.241,.088,outdoor)*vec3(1.,.968,.885);
@@ -4916,7 +4920,7 @@ const stopsInside=[
 ];
 
 // Local Foley. The game clock drives gestures and distance, Web Audio schedules fine impacts.
-function makeSound(){
+function makeSound(){let drizzle;
   let ctx,master,bus,reflection,air,indoor,hiss,muted=false,outside=false,stairs=false;
   let step=0,foot=1,nextBird=1.7,nextBounce=.7,lastStep=-1,disabled=false;
   const rand=(a,b)=>a+(b-a)*Math.random();
@@ -4939,7 +4943,7 @@ function makeSound(){
       room.buffer=ir;bus.connect(room);room.connect(reflection);
       hiss=ctx.createBuffer(1,rate*5,rate);
       const n=hiss.getChannelData(0);for(let i=0;i<n.length;i++)n[i]=rand(-1,1);
-      indoor=gain(master,0);air=gain(master,0);
+      indoor=gain(master,0);air=gain(master,0);drizzle=gain(master,0);bed(drizzle,2750,.045,.31);bed(drizzle,4800,.014,.62);
       function bed(dest,f,level,rate,frequency=0){
         const env=gain(dest,level),lfo=ctx.createOscillator(),depth=ctx.createGain();
         lfo.frequency.value=rate;depth.gain.value=level*.31;lfo.connect(depth);depth.connect(env.gain);lfo.start();
@@ -4997,7 +5001,7 @@ function makeSound(){
     let inStair=!out&&z>22;
     if(outside!==!!out||stairs!==inStair){outside=!!out;stairs=inStair;mix()}
     if(!ctx||muted||ctx.state!=='running'||document.hidden)return;
-    step+=walkDistance||0;
+    glide(drizzle,out?shower.value:0,.23);step+=walkDistance||0;
     if(step>(stairs?.51:.754)&&ctx.currentTime-lastStep>.17){
       lastStep=ctx.currentTime;step=0;foot*=-1;
       const a=rand(.102,.155),f=rand(122,179);
@@ -5005,7 +5009,7 @@ function makeSound(){
       sound(.056,.132,a*.59,410,163,1.1)
     }
     if((nextBird-=dt)<0){
-      nextBird=rand(5,14);const pan=rand(-.8,.8),level=outside?.011:.0028,f=rand(2170,3410);
+      nextBird=rand(5,14);const pan=rand(-.8,.8),level=outside?.011*(1-shower.value):.0028,f=rand(2170,3410);
       sound(0,.142,level,f,f*1.47,0,.043,pan);sound(.154,.202,level*.73,f*1.21,f*.69,0,.022,pan)
     }
     if(outside&&(nextBounce-=dt)<0){
@@ -8760,9 +8764,9 @@ for(const [m,height] of world.grounds){
 const dropCount=tier===2?2450:1200,rg=new T.BufferGeometry(),drops=new Float32Array(dropCount*6);
 for(let i=0;i<dropCount;i++){let a=Math.random()*30-15,b=Math.random()*10,z=Math.random()*38-19;drops.set([a,b,z,a+.012,b-.073-Math.random()*.14,z+.01],i*6)}
 rg.setAttribute('position',new T.BufferAttribute(drops,3));
-const rainEye=V();
-const rain=new T.LineSegments(rg,new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{timer,rainEye:{value:rainEye},center:{value:bus.position}},vertexShader:`
-uniform float timer;uniform vec3 rainEye;uniform vec3 center;varying float intensity;
+const rainEye=V(),rainAmount={value:0};
+const rain=new T.LineSegments(rg,new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{timer,rainAmount,rainEye:{value:rainEye},center:{value:bus.position}},vertexShader:`
+uniform float timer,rainAmount;uniform vec3 rainEye;uniform vec3 center;varying float intensity;
 void main(){
  vec3 p=position;
  p.x+=floor(rainEye.x);p.z+=floor(rainEye.z);
@@ -8770,7 +8774,7 @@ void main(){
  float inBus=step(abs(p.x-center.x),1.31)*step(abs(p.z-center.z),5.51)*step(p.y,3.15);
  float under=step(.41,p.x)*step(p.x,3.54)*step(-2.18,p.z)*step(p.z,6.34)*step(p.y,3.);
  float roof=step(-35.53,p.x)*step(p.x,-29.27)*step(-24.22,p.z)*step(p.z,-19.4)*step(p.y,3.51);
- intensity=(1.-max(max(roof,inBus),under))*.145*smoothstep(.21,1.,p.y)*(1.-smoothstep(7.5,9.65,p.y))*smoothstep(.75,3.,length(rainEye-p));
+ intensity=rainAmount*(1.-max(max(roof,inBus),under))*.145*smoothstep(.21,1.,p.y)*(1.-smoothstep(7.5,9.65,p.y))*smoothstep(.75,3.,length(rainEye-p));
  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }`,fragmentShader:'varying float intensity;void main(){gl_FragColor=vec4(.78,.89,.93,intensity);}'}));rain.frustumCulled=false;sc.add(rain);
 const high=new T.WebGLRenderTarget(1024,640,{type:ren.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType,samples:tier===2?2:0});
@@ -8825,12 +8829,12 @@ function fit(){
  uniforms.aspect.value=cam.aspect
 }fit();
 let lastMirror=-1,oldZ=0,seq=0,shadeCenter=V(100,0,100);
-function animateStreet(t,x,y,z){
+function animateStreet(t,x,y,z,strength=1){
  timer.value=t;world.kit.drift(t);shopFX.update(t,x,z);rainEye.set(x,y,z);
- rain.visible=x<9.86;schoolBase?.grounds.update(t)
+ rainAmount.value=strength;rain.visible=strength>0;schoolBase?.grounds.update(t)
 }
 function render(t=0,force=false){
- animateStreet(t,cam.position.x,cam.position.y,cam.position.z);
+ animateStreet(t,cam.position.x,cam.position.y,cam.position.z,chapter?chapter.advanceStorm():1);
  if(chapter){
   if(force||Math.abs(oldZ-bus.position.z)>2.6){oldZ=bus.position.z;ren.shadowMap.needsUpdate=true}
   chapter.draw(cam,sc,t);return
@@ -9096,7 +9100,7 @@ const soundFX=(()=>{
   try{
    if(!ac){
     ac=new (window.AudioContext||window.webkitAudioContext)();
-    master=ac.createGain();master.gain.value=.48;master.connect(ac.destination);
+    master=ac.createGain();master.gain.value=0;master.gain.setTargetAtTime(.48,ac.currentTime,.54);master.connect(ac.destination);
     noise=ac.createBuffer(1,ac.sampleRate*3,ac.sampleRate);
     const a=noise.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;
     const bed=(hz,q,vol,type)=>{
@@ -9136,7 +9140,7 @@ const soundFX=(()=>{
    }
   }
   (lastPos??=V()).copy(eye);
-  hiss.gain.setTargetAtTime(inside?.018:.064,t,.15);
+  hiss.gain.setTargetAtTime((inside?.018:.064)*rainAmount.value,t,.15);
   rumble.gain.setTargetAtTime((shop?.055:.12)+weight*.31,t,.2);
   diesel.motor.frequency.setTargetAtTime((ride?50+Math.min(15,(clock-ts)*3):38)+Math.sin(clock*6)*.56,t,.12);
   diesel.gain.gain.setTargetAtTime((ride?.113:.066)*weight,t,.22)
@@ -9429,31 +9433,47 @@ const film=(()=>{
  const streetOrigin=new T.Vector3(169.5,-.15,135.8);
  const fogDay=main.fog.color.clone(),fogWet=new T.Color('#b0c4c9');
  const sunDay=sun.color.clone(),sunWet=new T.Color('#eff6ff');
- function weatherAtGate(k){
-  main.fog.density=.00742+.00638*k;
-  main.fog.color.copy(fogDay).lerp(fogWet,k);
-  sun.intensity=5.52-3.9*k;sun.color.copy(sunDay).lerp(sunWet,k)
+ let storm=0,weatherTime=0;
+ function ramp(a,b,x){const f=clamp((x-a)/(b-a));return f*f*(3-2*f)}
+ function weatherAtGate(){
+  const k=ramp(0,.88,storm),mist=ramp(.12,1,storm);
+  main.fog.density=.00742+.00638*mist;
+  main.fog.color.copy(fogDay).lerp(fogWet,mist);
+  sun.intensity=5.52-3.9*k;sun.color.copy(sunDay).lerp(sunWet,k);
+  cloudCover.value=k;
+  shower.value=ramp(.26,.96,storm);
+  surfaceWater.value=ramp(.4,1,storm);
+  return shower.value
+ }
+ function advanceStorm(){
+  const now=performance.now(),elapsed=Math.min(.2,(now-weatherTime)*.001);
+  weatherTime=now;
+  storm=Math.min(1,storm+elapsed/8);
+  return weatherAtGate()
  }
  function streetTick(t){
   const q=camera.position,x=streetOrigin.z-q.z,z=q.x-streetOrigin.x;
-  const k=clamp((q.z-103)/23);weatherAtGate(k*k*(3-2*k));
-  if(trip)trip.animateStreet(t,x,q.y-streetOrigin.y,z)
+  if(!out){storm=0;weatherAtGate()}
+  else if(storm>0||permit||Math.hypot(player.x-157.24,player.z-121.3)<8.5)advanceStorm();
+  weatherTime=performance.now();
+  if(out&&storm>0&&(storm-(state.storm||0)>.08||storm===1&&state.storm!==1))hold('campus');
+  if(trip)trip.animateStreet(t,x,q.y-streetOrigin.y,z,shower.value)
  }
  function exitTrip(m){
   muted=m;inTrip=false;syncAudio();campus.openGate(open);
-  renderer.shadowMap.needsUpdate=true;weatherAtGate(0)
+  renderer.shadowMap.needsUpdate=true;storm=0;weatherAtGate()
  }
  function ensureTrip(){
   if(trip)return trip;
   $('trip').classList.add('shared');
   trip=createTrip(T,$('tCanvas'),{
-   world:{main,renderer,streetOrigin,draw(local,root,t){
+   world:{main,renderer,streetOrigin,advanceStorm,draw(local,root,t){
     camera.position.copy(local.position).applyMatrix4(root.matrixWorld);
     camera.quaternion.copy(root.quaternion).multiply(local.quaternion);
     camera.aspect=local.aspect;camera.fov=local.fov;
     if(camera.view?.enabled)camera.clearViewOffset();
     camera.updateProjectionMatrix();camera.updateMatrixWorld();
-    weatherAtGate(1);fields.update(t);worldTime=t;drawScene(t,true)
+    fields.update(t);worldTime=t;drawScene(t,true)
    }},
    mark:(stage,meal)=>{if(meal)state.meal=meal;hold(stage)},
    home:m=>{exitTrip(m);menu()},
@@ -9466,6 +9486,7 @@ const film=(()=>{
  function enterTrip(preview=false,stage='stop',start=null){
   activate();stop();inTrip=true;host.hidden=true;$('hud').hidden=true;$('caption').classList.remove('on');
   try{
+   if(!start)storm=1;weatherTime=performance.now();weatherAtGate();
    campus.openGate(1);
    ensureTrip().enter({preview,stage,start,startWalk:preview&&stage==='curb',time:worldTime,muted,umbrella:items.has(0),line:preview?'':mealLine()})
   }catch(e){
@@ -9479,7 +9500,7 @@ const film=(()=>{
   enterTrip(false,'curb',{x:streetOrigin.z-player.z,y:1.57+school.ground(player.x,player.z)-streetOrigin.y,z:player.x-streetOrigin.x,yaw:-Math.PI-player.angle,pitch:-player.pitch})
  }
  const hold=(where,offset=0)=>{
-  state.where=where;state.offset=offset;state.bag=list();state.muted=muted;
+  state.storm=storm;state.where=where;state.offset=offset;state.bag=list();state.muted=muted;
   try{localStorage.setItem(key,JSON.stringify(state))}catch{}
  };
  muted=!!state.muted;
@@ -9549,7 +9570,7 @@ const film=(()=>{
   }
   if(finished)finished=false;
   try{ensureTrip()}catch(e){console.error(e)}
-  hold('campus');host.hidden=true;filmOn=false;syncAudio();
+  storm=out?(state.storm??(permit?1:0)):0;weatherTime=performance.now();weatherAtGate();hold('campus');host.hidden=true;filmOn=false;syncAudio();
   for(const k of ['hud','inventory','story','dialog','atlas','tip'])$(k).inert=false;
   sound.start();show();refreshItems();cameraFrame(.016,worldTime,0);drawHud();last=performance.now();
   if(!carried)hint('按 E 收拾书包，或点下方的提示。',4.5);
